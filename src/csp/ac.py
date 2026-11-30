@@ -1,5 +1,5 @@
 from collections import deque
-from sudoko_csp import CSP
+from src.csp.sudoku_csp import CSP
 
 def arc_consistency(csp : CSP) -> bool:
     # This method return True if the csp is arc consistent, otherwise False
