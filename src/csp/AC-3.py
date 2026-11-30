@@ -1,0 +1,49 @@
+from collections import deque
+from sudoko_csp import CSP
+
+def arc_consistency(csp : CSP) -> bool:
+    # This method return True if the csp is arc consistent, otherwise False
+
+    queue = deque(csp.arcs)
+
+    # This method return True if there is a value removed from domain of variable_1
+    # because it does not find a supporting value inside the domain of variable_2
+    def revise(variable_1, variable_2):
+        revised = False
+
+        # Copy domain of variable_1, so we can remove from it while iterating.
+        domain_v1 = csp.variables[variable_1].copy()
+        domain_v2 = csp.variables[variable_2]
+
+        for d1 in domain_v1:
+            found_supporting = False
+
+            for d2 in domain_v2:
+
+                if d1 != d2:
+                    found_supporting = True
+                    break
+
+            if not found_supporting:
+                csp.variables[variable_1].remove(d1)
+                revised = True
+
+        return revised
+
+    while queue:
+        v1, v2 = queue.popleft()
+
+        if revise(v1, v2):
+
+            # Check if there is no values in domain
+            if not csp.variables[v1]:
+                return False
+
+            # Recheck the neighbor that go to v1
+            for neighbor in csp.neighbors[v1]:
+                if neighbor == v2:
+                    continue
+
+                queue.append((neighbor, v1))
+
+    return True
