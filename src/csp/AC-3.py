@@ -15,6 +15,10 @@ def arc_consistency(csp : CSP) -> bool:
         domain_v1 = csp.variables[variable_1].copy()
         domain_v2 = csp.variables[variable_2]
 
+        before = csp.variables[variable_1].copy()
+
+        removed_values = []
+
         for d1 in domain_v1:
             found_supporting = False
 
@@ -25,13 +29,26 @@ def arc_consistency(csp : CSP) -> bool:
                     break
 
             if not found_supporting:
+                removed_values.append(d1)
                 csp.variables[variable_1].remove(d1)
                 revised = True
+
+        if removed_values:
+            after = csp.variables[variable_1].copy()
+
+            csp.records[variable_1].append({
+                "before": before,
+                "removed": removed_values.copy(),
+                "after": after
+            })
 
         return revised
 
     while queue:
         v1, v2 = queue.popleft()
+
+        if v1 not in csp.records:
+            csp.records[v1] = [csp.variables[v1].copy()]
 
         if revise(v1, v2):
 
