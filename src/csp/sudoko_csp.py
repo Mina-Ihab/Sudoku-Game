@@ -16,6 +16,7 @@ class CSP:
 
         self.arcs, self.neighbors = self.__get_arcs()
         self.arcs = list(self.arcs)
+        self.records = {}
 
     def __generate_variables(self):
         variables = {}
