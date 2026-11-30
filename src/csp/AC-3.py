@@ -39,6 +39,10 @@ def arc_consistency(csp : CSP) -> bool:
             if not csp.variables[v1]:
                 return False
 
+            # Assign the value if the domain length equal 1
+            if len(csp.variables[v1]) == 1:
+                csp.board[v1[0]][v1[1]] = csp.variables[v1][0]
+
             # Recheck the neighbor that go to v1
             for neighbor in csp.neighbors[v1]:
                 if neighbor == v2:
