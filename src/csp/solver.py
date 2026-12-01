@@ -11,7 +11,7 @@ class Level(IntEnum):
 
 def most_constraint_variable(csp: CSP):
     dict_domain = csp.variables
-    row, col, min_domain, domain = -1, -1, 10, [] # invalid numbers intials
+    row, col, min_domain, domain = -1, -1, 10, [] # invalid numbers initials
     
     for i in range(9):
         for j in range(9):
@@ -25,7 +25,7 @@ def most_constraint_variable(csp: CSP):
     
     return row, col, domain
 
-def least_constraining_value(csp: CSP, domain: dict):
+def least_constraining_value(csp: CSP, domain: list):
     dict_neighbors = csp.neighbors
     row, col, _ = most_constraint_variable(csp) 
     value, min_constraint = 10 , float('inf')
@@ -102,7 +102,7 @@ def is_solvable(csp: CSP): # for random generated board
     if not is_valid_clue(csp):
         return False
 
-    copy_csp = copy.deepcopy(csp) # dont show result only check true or false without it ac3 will change domain permanently
+    copy_csp = copy.deepcopy(csp) # don't show result only check true or false without it ac3 will change domain permanently
 
     if arc_consistency(copy_csp) == False:
         return False
@@ -121,7 +121,7 @@ def solve(csp: CSP): # for solve directly
 def generate_board(level: Level):
     rng = np.random.default_rng()
     board = np.zeros((9,9), dtype=int)
-    
+
     for k in range(0, 9, 3):
         shuffle_num = rng.permutation(np.arange(1, 10))
         board[k:k+3, k:k+3] = shuffle_num.reshape((3,3))
