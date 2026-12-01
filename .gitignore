@@ -1,2 +1,5 @@
-.idea
-src/csp/__pycache__/
+.idea/
+__pycache__/
+.vscode/
+myenv/
+.gitignore
