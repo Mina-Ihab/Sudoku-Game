@@ -62,6 +62,7 @@ def backtrack_search(csp: CSP):
         dict_domain_now.remove(value)
 
         save_domain = copy.deepcopy(csp.variables) # as ac3 edit variables directly we need retore all them if wrong assign
+        save_board = board.copy() # as ac3 edit board directly we need retore all them if wrong assign
 
         board[row][col] = value
         csp.variables[(row, col)] = [value]
@@ -70,7 +71,7 @@ def backtrack_search(csp: CSP):
             if backtrack_search(csp):
                 return True
 
-        board[row][col] = 0
+        csp.board = save_board
         csp.variables = save_domain
 
     return False

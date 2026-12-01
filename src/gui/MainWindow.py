@@ -1,29 +1,18 @@
-"""
-Sudoku AI - PySide6 interface connected to the CSP and AC-3 backend.
-
-Search for the word "TODO" to find the places where the generator
-and the backtracking solver still need to be connected.
-
-The file has two classes:
-    SudokuBoard - the 9x9 board (drawing, mouse, keyboard)
-    MainWindow  - the window with the buttons and the AC-3 panel
-"""
-
 import sys
 import time
-import importlib
 import numpy as np
 
-from PySide6.QtCore import Qt, QRectF, Signal, QTimer
+from PySide6.QtCore import Qt, QRectF, Signal, QTimer, QThread
 from PySide6.QtGui import QPainter, QPainterPath, QColor, QPen, QFont
 from PySide6.QtWidgets import (
-    QApplication, QWidget, QFrame, QLabel, QPushButton,
+    QApplication, QWidget, QFrame, QLabel, QPushButton, QComboBox,
     QProgressBar, QButtonGroup, QVBoxLayout, QHBoxLayout, QGridLayout,
     QSlider,
 )
 
 from src.csp.sudoku_csp import CSP
 from src.csp.ac import arc_consistency
+from src.csp.solver import solve, is_valid_clue, is_solvable, generate_board, Level
 
 # normal cell
 CELL_COLOR = "#10163a"
@@ -363,6 +352,25 @@ class SudokuBoard(QWidget):
             else:
                 self.marks[(row, col)] = value == self.solution[row][col]
 
+class TaskThread(QThread):
+    """Runs one function in the background.
+    When it ends, QThread's own `finished` signal is emitted and the
+    result (or the error text) can be read from the thread object.
+    The function must NOT touch any widget."""
+
+    def __init__(self, func, parent=None):
+        super().__init__(parent)
+        self.func = func
+        self.result = None
+        self.error = None
+
+    def run(self):
+        try:
+            self.result = self.func()
+        except Exception as error:
+            self.error = str(error)
+
+
 class MainWindow(QWidget):
     def __init__(self):
         super().__init__()
@@ -382,6 +390,10 @@ class MainWindow(QWidget):
         self.ac3_timer = QTimer(self)
         self.ac3_timer.setInterval(400)
         self.ac3_timer.timeout.connect(self.on_ac3_timer)
+
+        self.task = None               # the background thread that is running now
+        self.solving_enabled = False   # remembers the state of the solve buttons
+        self.locked_before_task = True
 
         # Create the main pieces
         self.board = SudokuBoard()
@@ -484,10 +496,17 @@ class MainWindow(QWidget):
         self.clear_button = self.make_button("Clear Board", self.on_clear_clicked)
         self.reset_button = self.make_button("Reset", self.on_reset_clicked)
 
+        self.level_combo = QComboBox()
+        self.level_combo.addItem("Easy", Level.EASY)
+        self.level_combo.addItem("Medium", Level.MEDIUM)
+        self.level_combo.addItem("Hard", Level.HARD)
+        self.level_combo.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
         layout = QVBoxLayout(card)
         layout.setContentsMargins(20, 18, 20, 20)
         layout.setSpacing(10)
         layout.addWidget(title)
+        layout.addWidget(self.level_combo)
         layout.addWidget(self.generate_button)
         layout.addWidget(self.validate_button)
         layout.addWidget(self.solve_manual_button)
@@ -566,10 +585,55 @@ class MainWindow(QWidget):
         return card
 
     def set_solving_enabled(self, enabled):
+        self.solving_enabled = enabled
         self.solve_manual_button.setEnabled(enabled)
         self.solve_ai_button.setEnabled(enabled)
         self.solve_now_button.setEnabled(enabled)
         self.reset_button.setEnabled(enabled)
+
+    def set_busy(self, busy):
+        # While a background task runs, nothing that could start another
+        # task (or change the board) can be clicked.
+        for widget in (self.generate_button, self.validate_button, self.clear_button,
+                       self.level_combo, self.play_mode_button, self.custom_mode_button):
+            widget.setEnabled(not busy)
+        if busy:
+            self.locked_before_task = self.board.locked
+            self.board.locked = True      # no typing while the thread works
+            for button in (self.solve_manual_button, self.solve_ai_button,
+                           self.solve_now_button, self.reset_button):
+                button.setEnabled(False)
+        else:
+            self.board.locked = self.locked_before_task
+            self.set_solving_enabled(self.solving_enabled)
+
+    def run_task(self, func, on_done, busy_text):
+        """Run func() in a QThread. When it ends, on_done(result) runs in the GUI thread."""
+        if self.task is not None:
+            return
+        self.ac3_timer.stop()
+        self.set_busy(True)
+        self.set_status(busy_text)
+
+        task = TaskThread(func, self)
+        task.finished.connect(lambda: self.on_task_finished(task, on_done))
+        self.task = task
+        task.start()
+
+    def on_task_finished(self, task, on_done):
+        self.task = None
+        self.set_busy(False)
+        task.deleteLater()
+        if task.error is not None:
+            self.set_status("Error: " + task.error)
+            return
+        on_done(task.result)
+
+    def closeEvent(self, event):
+        # do not close the window while the thread is still running
+        if self.task is not None:
+            self.task.wait()
+        super().closeEvent(event)
 
     def set_mode(self, mode):
         if mode == self.mode:
@@ -579,6 +643,7 @@ class MainWindow(QWidget):
         is_play = (mode == "play")
 
         # Controls only for "Play with AI"
+        self.level_combo.setVisible(is_play)
         self.generate_button.setVisible(is_play)
         self.solve_manual_button.setVisible(is_play)
 
@@ -646,27 +711,41 @@ class MainWindow(QWidget):
                 steps.append((cell, record))
         return steps
 
-    def prepare_ac3(self):
+    def compute_ac3(self, puzzle):
+        # Runs in the worker thread: NO widgets here.
+        start_time = time.perf_counter()
+        csp, consistent = self.run_ac3(puzzle)
+
+        solution = None
+        steps = []
+        if consistent:
+            if all(len(domain) == 1 for domain in csp.variables.values()):
+                solution = [[csp.variables[(r, c)][0] for c in range(9)] for r in range(9)]
+            else:
+                solution = self.find_solution(puzzle)   # backtracking
+            steps = self.collect_ac3_steps(csp)
+
+        elapsed_ms = (time.perf_counter() - start_time) * 1000
+        return {"puzzle": puzzle, "solution": solution, "steps": steps, "elapsed": elapsed_ms}
+
+    def prepare_ac3(self, on_ready):
+        # GUI part. on_ready(True/False) is called when the thread has finished.
         if self.ac3_base is not None:
             self.board.show_solution(self.ac3_base)
         puzzle = self.board.get_numbers()
         self.reset_ac3_panel()
 
-        start_time = time.perf_counter()
-        csp, consistent = self.run_ac3(puzzle)
-        elapsed_ms = (time.perf_counter() - start_time) * 1000
-        self.solve_time_label.setText("Solve time:  %.3f ms" % elapsed_ms)
+        def finished(result):
+            self.solve_time_label.setText("Solve time:  %.3f ms" % result["elapsed"])
+            if result["solution"] is None:
+                on_ready(False)
+                return
+            self.ac3_base = result["puzzle"]
+            self.ac3_steps = result["steps"]
+            self.final_solution = result["solution"]
+            on_ready(True)
 
-        if not consistent:
-            return False
-
-        self.ac3_base = puzzle
-        self.ac3_steps = self.collect_ac3_steps(csp)
-
-        solved = all(len(domain) == 1 for domain in csp.variables.values())
-        if solved:
-            self.final_solution = [[csp.variables[(r, c)][0] for c in range(9)] for r in range(9)]
-        return True
+        self.run_task(lambda: self.compute_ac3(puzzle), finished, "Solving... please wait.")
 
     def show_ac3_step(self, index):
         self.ac3_index = index
@@ -699,38 +778,41 @@ class MainWindow(QWidget):
         self.ac3_timer.setInterval(1100 - value * 100)
 
     def on_generate_clicked(self):
-        # TODO: replace DEMO_PUZZLE with your puzzle generator
-        puzzle = DEMO_PUZZLE
-
+        level = self.level_combo.currentData()
         self.reset_ac3_panel()
-        self.board.load_puzzle(puzzle)
-        self.set_solving_enabled(True)
-        self.set_status("Puzzle has been generated. Click Solve Manual to start entering numbers.")
+
+        def finished(puzzle):
+            self.board.load_puzzle(puzzle)
+            self.set_solving_enabled(True)
+            self.set_status("Puzzle has been generated. Click Solve Manual to start entering numbers.")
+
+        self.run_task(lambda: generate_board(level).board, finished, "Generating puzzle...")
 
     def on_solve_ai_clicked(self):
-        if not self.prepare_ac3():
-            self.set_status("Solve with AI: AC-3 found a contradiction, this puzzle has no solution.")
+        self.prepare_ac3(self.after_solve_ai)
+
+    def after_solve_ai(self, ok):
+        if not ok:
+            self.set_status("Solve with AI: this puzzle has no solution.")
             return
 
         if self.ac3_steps:
             self.show_ac3_step(0)
-
-        if self.final_solution is not None:
-            if not self.ac3_steps:
-                self.board.show_solution(self.final_solution)
-            self.set_status("Solve with AI: use Next Step or Play to watch the AI fill the board cell by cell.")
         else:
-            # TODO: run your backtracking solver on csp, then: self.board.show_solution(solution)
-            self.set_status("Solve with AI: AC-3 finished but backtracking is not connected yet.")
+            self.board.show_solution(self.final_solution)
+        self.set_status("Solve with AI: use Next Step or Play to watch AC-3 work; "
+                        "the last step shows the full solution.")
 
     def on_solve_now_clicked(self):
         self.ac3_timer.stop()
         if self.final_solution is None:
-            if not self.prepare_ac3():
-                self.set_status("Solve Instantly: AC-3 found a contradiction, this puzzle has no solution.")
-                return
-        if self.final_solution is None:
-            self.set_status("Solve Instantly: AC-3 finished but backtracking is not connected yet.")
+            self.prepare_ac3(self.after_solve_now)
+        else:
+            self.after_solve_now(True)
+
+    def after_solve_now(self, ok):
+        if not ok:
+            self.set_status("Solve Instantly: this puzzle has no solution.")
             return
 
         if self.ac3_steps:
@@ -740,60 +822,37 @@ class MainWindow(QWidget):
         self.set_status("Solve Instantly: the puzzle is solved.")
 
     def find_solution(self, puzzle):
-        csp, consistent = self.run_ac3(puzzle)
-        if not consistent:
-            return None
-
-        domains = {cell: list(domain) for cell, domain in csp.variables.items()}
-        grid = [[0] * 9 for _ in range(9)]
-        for (r, c), domain in domains.items():
-            if len(domain) == 1:
-                grid[r][c] = int(domain[0])
-
-        cells = [cell for cell, domain in domains.items() if len(domain) > 1]
-        cells.sort(key=lambda cell: len(domains[cell]))
-
-        def allowed(r, c, value):
-            for i in range(9):
-                if grid[r][i] == value or grid[i][c] == value:
-                    return False
-            box_r = r // 3 * 3
-            box_c = c // 3 * 3
-            for i in range(box_r, box_r + 3):
-                for j in range(box_c, box_c + 3):
-                    if grid[i][j] == value:
-                        return False
-            return True
-
-        def backtrack(index):
-            if index == len(cells):
-                return True
-            r, c = cells[index]
-            for value in domains[(r, c)]:
-                value = int(value)
-                if allowed(r, c, value):
-                    grid[r][c] = value
-                    if backtrack(index + 1):
-                        return True
-                    grid[r][c] = 0
-            return False
-
-        if backtrack(0):
-            return grid
+        # Runs in the worker thread. AC-3 + backtracking from solver.py;
+        # solve() fills csp.board in place.
+        csp = CSP(np.array(puzzle, dtype=np.int64).copy())
+        if solve(csp):
+            return csp.board.tolist()
         return None
 
     def on_solve_manual_clicked(self):
         self.ac3_timer.stop()
         self.board.reset_user_numbers()
-        solution = self.find_solution(self.board.get_original_numbers())
-        if solution is None:
-            self.set_status("Solve Manual: this puzzle has no solution.")
-            return
+        original = self.board.get_original_numbers()
 
-        self.board.solution = solution
-        self.board.locked = False
-        self.set_status("Solve Manual: type your numbers. Green is correct, red is wrong.")
-        self.board.setFocus()
+        def finished(solution):
+            if solution is None:
+                self.set_status("Solve Manual: this puzzle has no solution.")
+                return
+            self.board.solution = solution
+            self.board.locked = False
+            self.set_status("Solve Manual: type your numbers. Green is correct, red is wrong.")
+            self.board.setFocus()
+
+        self.run_task(lambda: self.find_solution(original), finished, "Checking the puzzle...")
+
+    def check_puzzle(self, puzzle):
+        # Runs in the worker thread.
+        csp = CSP(np.array(puzzle, dtype=np.int64).copy())
+        if not is_valid_clue(csp):
+            return "conflict"
+        if not is_solvable(csp):
+            return "unsolvable"
+        return "ok"
 
     def on_validate_clicked(self):
         puzzle = self.board.get_numbers()
@@ -801,16 +860,21 @@ class MainWindow(QWidget):
             self.set_status("Validate Puzzle: type some numbers first.")
             return
 
-        csp, consistent = self.run_ac3(puzzle)
-        if not consistent:
-            self.set_status("Validate Puzzle: the puzzle has a conflict, fix it and validate again.")
-            return
+        def finished(result):
+            if result == "conflict":
+                self.set_status("Validate Puzzle: two equal numbers share a row, column or box. "
+                                "Fix it and validate again.")
+                return
+            if result == "unsolvable":
+                self.set_status("Validate Puzzle: no conflicts, but this puzzle has no solution.")
+                return
+            self.board.load_puzzle(puzzle)
+            self.board.entering_puzzle = False
+            self.board.locked = True
+            self.set_solving_enabled(True)
+            self.set_status("Validate Puzzle: no conflicts found. Click Solve Manual to start entering numbers.")
 
-        self.board.load_puzzle(puzzle)
-        self.board.entering_puzzle = False
-        self.board.locked = True
-        self.set_solving_enabled(True)
-        self.set_status("Validate Puzzle: no conflicts found. Click Solve Manual to start entering numbers.")
+        self.run_task(lambda: self.check_puzzle(puzzle), finished, "Validating the puzzle...")
 
     def on_clear_clicked(self):
         self.board.clear_board()
