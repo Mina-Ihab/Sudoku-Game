@@ -1,12 +1,9 @@
-import sys
 from PySide6.QtWidgets import QApplication
 from src.gui.MainWindow import MainWindow
 
-def main():
-    app = QApplication(sys.argv)
-    window = MainWindow()
-    window.show()
-    sys.exit(app.exec())
+app = QApplication()
 
-if __name__ == "__main__":
-    main()
+window = MainWindow()
+window.show()
+
+app.exec()
