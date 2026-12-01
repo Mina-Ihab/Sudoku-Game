@@ -1,11 +1,10 @@
-import sys
 import time
 import numpy as np
 
 from PySide6.QtCore import Qt, QRectF, Signal, QTimer, QThread
 from PySide6.QtGui import QPainter, QPainterPath, QColor, QPen, QFont
 from PySide6.QtWidgets import (
-    QApplication, QWidget, QFrame, QLabel, QPushButton, QComboBox,
+    QWidget, QFrame, QLabel, QPushButton, QComboBox,
     QProgressBar, QButtonGroup, QVBoxLayout, QHBoxLayout, QGridLayout,
     QSlider,
 )
@@ -914,10 +913,3 @@ class MainWindow(QWidget):
             self.show_ac3_step(self.ac3_index + 1)
         else:
             self.ac3_timer.stop()
-
-
-if __name__ == "__main__":
-    app = QApplication(sys.argv)
-    window = MainWindow()
-    window.show()
-    sys.exit(app.exec())
