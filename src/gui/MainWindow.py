@@ -32,18 +32,6 @@ USER_DIGIT_COLOR = "#93c5fd"
 CORRECT_DIGIT_COLOR = "#22c55e"
 WRONG_DIGIT_COLOR = "#ef4444"
 
-DEMO_PUZZLE = [
-    [5, 3, 0, 0, 7, 0, 0, 0, 0],
-    [6, 0, 0, 1, 9, 5, 0, 0, 0],
-    [0, 9, 8, 0, 0, 0, 0, 6, 0],
-    [8, 0, 0, 0, 6, 0, 0, 0, 3],
-    [4, 0, 0, 8, 0, 3, 0, 0, 1],
-    [7, 0, 0, 0, 2, 0, 0, 0, 6],
-    [0, 6, 0, 0, 0, 0, 2, 8, 0],
-    [0, 0, 0, 4, 1, 9, 0, 0, 5],
-    [0, 0, 0, 0, 8, 0, 0, 7, 9],
-]
-
 STYLE_SHEET = """
 QWidget {
     color: #e5e9ff;
@@ -336,20 +324,22 @@ class SudokuBoard(QWidget):
             self.message.emit("The board is locked. Generate a puzzle and click Solve Manual first.")
             return
 
-        # In Play mode the puzzle's original numbers cannot be changed
         if self.is_original[row][col] and not self.entering_puzzle:
             self.message.emit("This number is an original number related to the puzzle.")
             return
 
         self.numbers[row][col] = value
-        # In "Custom Sudoku" mode, typed numbers are the original numbers of the puzzle.
         self.is_original[row][col] = self.entering_puzzle and value != 0
 
-        if self.solution is not None and not self.entering_puzzle:
+        if not self.entering_puzzle:
             if value == 0:
                 self.marks.pop((row, col), None)
             else:
-                self.marks[(row, col)] = value == self.solution[row][col]
+                csp = CSP(self.numbers.copy())
+                self.marks[(row, col)] = is_solvable(csp)
+
+        self.update()
+
 
 class TaskThread(QThread):
     """Runs one function in the background.
@@ -644,7 +634,6 @@ class MainWindow(QWidget):
         # Controls only for "Play with AI"
         self.level_combo.setVisible(is_play)
         self.generate_button.setVisible(is_play)
-        self.solve_manual_button.setVisible(is_play)
 
         # Controls only for "Custom Sudoku"
         self.validate_button.setVisible(not is_play)
@@ -831,18 +820,14 @@ class MainWindow(QWidget):
     def on_solve_manual_clicked(self):
         self.ac3_timer.stop()
         self.board.reset_user_numbers()
-        original = self.board.get_original_numbers()
+        self.board.solution = None
+        self.board.marks = {}
+        self.board.locked = False
 
-        def finished(solution):
-            if solution is None:
-                self.set_status("Solve Manual: this puzzle has no solution.")
-                return
-            self.board.solution = solution
-            self.board.locked = False
-            self.set_status("Solve Manual: type your numbers. Green is correct, red is wrong.")
-            self.board.setFocus()
+        self.set_status("Solve Manual: type your numbers. Green means the puzzle is solvable; red means it is not.")
 
-        self.run_task(lambda: self.find_solution(original), finished, "Checking the puzzle...")
+        self.board.setFocus()
+        self.board.update()
 
     def check_puzzle(self, puzzle):
         # Runs in the worker thread.
