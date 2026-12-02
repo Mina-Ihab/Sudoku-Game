@@ -316,6 +316,36 @@ class SudokuBoard(QWidget):
 
         self.update()
 
+    def check_user_numbers(self):
+        self.marks = {}
+
+        for row in range(9):
+            for col in range(9):
+
+                if self.numbers[row][col] == 0 or self.is_original[row][col]:
+                    continue
+
+                value = self.numbers[row][col]
+
+                # Temporarily remove this user's number
+                self.numbers[row][col] = 0
+
+                csp = CSP(self.numbers.copy())
+                solvable_without = is_solvable(csp)
+
+                # Restore the user's number
+                self.numbers[row][col] = value
+
+                # Check the board with this number
+                csp = CSP(self.numbers.copy())
+                solvable_with = is_solvable(csp)
+
+                self.marks[(row, col)] = not (
+                        solvable_without and not solvable_with
+                )
+
+        self.update()
+
     def set_selected_cell(self, value):
         row = self.selected_row
         col = self.selected_col
@@ -332,11 +362,7 @@ class SudokuBoard(QWidget):
         self.is_original[row][col] = self.entering_puzzle and value != 0
 
         if not self.entering_puzzle:
-            if value == 0:
-                self.marks.pop((row, col), None)
-            else:
-                csp = CSP(self.numbers.copy())
-                self.marks[(row, col)] = is_solvable(csp)
+            self.check_user_numbers()
 
         self.update()
 
@@ -767,12 +793,22 @@ class MainWindow(QWidget):
 
     def on_generate_clicked(self):
         level = self.level_combo.currentData()
+
+        # Lock the board immediately
+        self.board.locked = True
+        self.board.solution = None
+        self.board.marks = {}
+
+        self.set_solving_enabled(False)
         self.reset_ac3_panel()
 
         def finished(puzzle):
             self.board.load_puzzle(puzzle)
+            self.board.locked = True
+            self.board.entering_puzzle = False
+
             self.set_solving_enabled(True)
-            self.set_status("Puzzle has been generated. Click Solve Manual to start entering numbers.")
+            self.set_status("Puzzle generated. Click Solve Manual to start entering numbers.")
 
         self.run_task(lambda: generate_board(level).board, finished, "Generating puzzle...")
 
@@ -824,7 +860,7 @@ class MainWindow(QWidget):
         self.board.marks = {}
         self.board.locked = False
 
-        self.set_status("Solve Manual: type your numbers. Green means the puzzle is solvable; red means it is not.")
+        self.set_status("Solve Manual: type your numbers. Green means solvable; red means unsolvable.")
 
         self.board.setFocus()
         self.board.update()
