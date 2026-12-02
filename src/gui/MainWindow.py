@@ -319,30 +319,17 @@ class SudokuBoard(QWidget):
     def check_user_numbers(self):
         self.marks = {}
 
+        if not np.any(self.numbers != 0):
+            self.update()
+            return
+
+        csp = CSP(self.numbers.copy())
+        solvable = is_solvable(csp)
+
         for row in range(9):
             for col in range(9):
-
-                if self.numbers[row][col] == 0 or self.is_original[row][col]:
-                    continue
-
-                value = self.numbers[row][col]
-
-                # Temporarily remove this user's number
-                self.numbers[row][col] = 0
-
-                csp = CSP(self.numbers.copy())
-                solvable_without = is_solvable(csp)
-
-                # Restore the user's number
-                self.numbers[row][col] = value
-
-                # Check the board with this number
-                csp = CSP(self.numbers.copy())
-                solvable_with = is_solvable(csp)
-
-                self.marks[(row, col)] = not (
-                        solvable_without and not solvable_with
-                )
+                if self.numbers[row][col] != 0 and not self.is_original[row][col]:
+                    self.marks[(row, col)] = solvable
 
         self.update()
 
