@@ -140,6 +140,9 @@ class SudokuBoard(QWidget):
         self.solution = None
         self.marks = {}
 
+        # The cells typed by the user, in the order they were typed
+        self.entry_order = []
+
         # False: original numbers can not be edited.
         # True : typed numbers will be considered original numbers.
         self.entering_puzzle = False
@@ -157,6 +160,7 @@ class SudokuBoard(QWidget):
                 self.is_original[row][col] = puzzle[row][col] != 0
         self.solution = None
         self.marks = {}
+        self.entry_order = []
         self.update()
 
     def show_solution(self, solution):
@@ -185,6 +189,7 @@ class SudokuBoard(QWidget):
         self.is_original = [[False] * 9 for _ in range(9)]
         self.solution = None
         self.marks = {}
+        self.entry_order = []
         self.update()
 
     def reset_user_numbers(self):
@@ -193,6 +198,7 @@ class SudokuBoard(QWidget):
                 if not self.is_original[row][col]:
                     self.numbers[row][col] = 0
         self.marks = {}
+        self.entry_order = []
         self.update()
 
     def get_board_geometry(self):
@@ -316,20 +322,47 @@ class SudokuBoard(QWidget):
 
         self.update()
 
+    def is_grid_solvable(self, grid):
+        # True if the grid has no conflicts and can still be solved
+        csp = CSP(grid.copy())
+        return is_valid_clue(csp) and is_solvable(csp)
+
     def check_user_numbers(self):
+        # Colors every user-typed number: green = fine, red = makes the puzzle unsolvable.
         self.marks = {}
 
-        if not np.any(self.numbers != 0):
+        # Keep only the cells that still hold a user-typed number
+        cells = [(r, c) for (r, c) in self.entry_order
+                 if self.numbers[r][c] != 0 and not self.is_original[r][c]]
+        self.entry_order = cells
+
+        if not cells:
             self.update()
             return
 
-        csp = CSP(self.numbers.copy())
-        solvable = is_solvable(csp)
+        # Original puzzle + all user numbers
+        grid = self.get_original_numbers()
+        all_grid = grid.copy()
+        for row, col in cells:
+            all_grid[row][col] = self.numbers[row][col]
 
-        for row in range(9):
-            for col in range(9):
-                if self.numbers[row][col] != 0 and not self.is_original[row][col]:
-                    self.marks[(row, col)] = solvable
+        # Fast path: everything together is solvable, so every number is green
+        if self.is_grid_solvable(all_grid):
+            for cell in cells:
+                self.marks[cell] = True
+            self.update()
+            return
+
+        # Otherwise add the numbers one by one, in the order they were typed.
+        # A number that makes the puzzle unsolvable is red and is NOT kept,
+        # so it does not turn the later numbers red too.
+        for row, col in cells:
+            grid[row][col] = self.numbers[row][col]
+            if self.is_grid_solvable(grid):
+                self.marks[(row, col)] = True
+            else:
+                self.marks[(row, col)] = False
+                grid[row][col] = 0
 
         self.update()
 
@@ -349,6 +382,11 @@ class SudokuBoard(QWidget):
         self.is_original[row][col] = self.entering_puzzle and value != 0
 
         if not self.entering_puzzle:
+            # remember the typing order (newest number at the end)
+            if (row, col) in self.entry_order:
+                self.entry_order.remove((row, col))
+            if value != 0:
+                self.entry_order.append((row, col))
             self.check_user_numbers()
 
         self.update()
